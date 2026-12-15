@@ -1,0 +1,23 @@
+# beets configuration used by the pipeline (beet -c /app/beets_config.yaml ...)
+directory: /music
+library: /state/beets.db
+
+import:
+  move: yes
+  write: yes
+  quiet: yes
+  # Add new tracks to an album that is already in the library instead of
+  # skipping them as duplicates.
+  duplicate_action: upgrade
+
+paths:
+  default: $albumartist/$album ($year)/$track - $title
+  singleton: Non-Album/$artist - $title
+
+# Keep filenames safe on SMB/NFS shares.
+replace:
+  '[\\/]': _
+  '[\x00-\x1f]': ''
+  '\.$': ''
+
+plugins: []

@@ -1,0 +1,126 @@
+"""Command line entry point for the Exportify CSV -> Soulseek -> Jellyfin pipeline."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+
+from config import load_config, require_slskd
+from csv_import import import_exportify_csv
+from db import Database
+from slsk_fetch import run_fetch
+from slskd_client import SlskdClient
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="music-fetcher",
+        description="Exportify CSV -> Soulseek -> Jellyfin pipeline",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="enable debug logging")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    import_csv = sub.add_parser("import-csv", help="import an Exportify CSV of liked songs")
+    import_csv.add_argument("source", help="CSV file path, or - to read stdin")
+
+    fetch = sub.add_parser("fetch", help="download new (pending) tracks from Soulseek")
+    fetch.add_argument("--dry-run", action="store_true", help="search and rank, but do not download")
+    fetch.add_argument("--limit", type=int, default=None, help="process at most N tracks")
+
+    retry = sub.add_parser("retry", help="retry previously failed tracks (suitable for cron)")
+    retry.add_argument("--dry-run", action="store_true", help="search and rank, but do not download")
+    retry.add_argument("--limit", type=int, default=None, help="process at most N tracks")
+
+    pipeline = sub.add_parser("pipeline", help="import a CSV, then download pending tracks")
+    pipeline.add_argument(
+        "--csv",
+        metavar="PATH",
+        required=True,
+        help="Exportify CSV to import (use - for stdin)",
+    )
+    pipeline.add_argument("--dry-run", action="store_true", help="search and rank, but do not download")
+    pipeline.add_argument("--limit", type=int, default=None, help="process at most N tracks")
+
+    sub.add_parser("status", help="show track counts by state")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    config = load_config()
+
+    db = Database(config.db_dir / "state.db")
+    try:
+        if args.command == "import-csv":
+            summary = import_exportify_csv(config, db, args.source)
+            print(
+                f"CSV imported: {summary.seen} tracks read, "
+                f"{summary.inserted} new, {summary.skipped_local} skipped"
+            )
+            return 0
+
+        if args.command == "status":
+            counts = db.counts()
+            if not counts:
+                print("No tracks yet. Run `import-csv` or `pipeline` first.")
+            for status in sorted(counts):
+                print(f"{status}: {counts[status]}")
+            return 0
+
+        slskd = SlskdClient(config.slskd_url, require_slskd(config), 30)
+
+        if args.command == "pipeline":
+            summary = import_exportify_csv(config, db, args.csv)
+            print(
+                f"CSV imported: {summary.seen} tracks read, "
+                f"{summary.inserted} new, {summary.skipped_local} skipped"
+            )
+            run_fetch(
+                config,
+                db,
+                slskd,
+                statuses=("pending",),
+                dry_run=args.dry_run,
+                limit=args.limit,
+            )
+            return 0
+
+        if args.command == "fetch":
+            run_fetch(
+                config,
+                db,
+                slskd,
+                statuses=("pending",),
+                dry_run=args.dry_run,
+                limit=args.limit,
+            )
+            return 0
+
+        if args.command == "retry":
+            if not args.dry_run:
+                reset = db.reset_attempts()
+                logging.getLogger(__name__).info(
+                    "reset the attempt budget for %d failed tracks", reset
+                )
+            run_fetch(
+                config,
+                db,
+                slskd,
+                statuses=("failed",),
+                dry_run=args.dry_run,
+                limit=args.limit,
+            )
+            return 0
+    finally:
+        db.close()
+
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

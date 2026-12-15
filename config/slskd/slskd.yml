@@ -1,0 +1,19 @@
+# slskd configuration.
+#
+# Soulseek credentials, web UI credentials and the API key are supplied as
+# environment variables by docker-compose.yml. Only network and sharing
+# options live here.
+soulseek:
+  listen_port: 50300
+
+shares:
+  directories:
+    - /music
+  cache:
+    storage_mode: memory
+
+transfers:
+  download:
+    slots: 20
+  upload:
+    slots: 20

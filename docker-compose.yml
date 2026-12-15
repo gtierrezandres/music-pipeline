@@ -1,0 +1,52 @@
+name: music-pipeline
+
+services:
+  slskd:
+    image: slskd/slskd:latest
+    container_name: slskd
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "5030:5030/tcp"   # web UI + API
+      - "50300:50300/tcp" # Soulseek listening port (forward this on your router)
+    environment:
+      SLSKD_SLSK_USERNAME: ${SLSK_USERNAME}
+      SLSKD_SLSK_PASSWORD: ${SLSK_PASSWORD}
+      SLSKD_USERNAME: ${SLSKD_USERNAME}
+      SLSKD_PASSWORD: ${SLSKD_PASSWORD}
+      SLSKD_API_KEY: ${SLSKD_API_KEY}
+      SLSKD_DOWNLOADS_DIR: /downloads
+      SLSKD_INCOMPLETE_DIR: /incomplete
+      SLSKD_UMASK: "002"
+    volumes:
+      - ./config/slskd:/app
+      - ./data/music:/music:ro
+      - ./data/downloads:/downloads
+      - ./data/incomplete:/incomplete
+
+  app:
+    build: ./app
+    container_name: music-fetcher
+    user: "${PUID:-1000}:${PGID:-1000}"
+    env_file: .env
+    environment:
+      SLSKD_URL: http://slskd:5030
+      MUSIC_DIR: /music
+      DOWNLOADS_DIR: /downloads
+      STATE_DIR: /state
+      # SQLite lives in a named volume: macOS bind mounts (virtiofs) can
+      # produce disk I/O errors and corruption with concurrent access.
+      DB_DIR: /db
+      # give beets/mutagen a writable home for their config/cache dirs
+      HOME: /state
+      XDG_CACHE_HOME: /state/.cache
+    volumes:
+      - ./data/music:/music
+      - ./data/downloads:/downloads
+      - ./data/state:/state
+      - state-db:/db
+    depends_on:
+      - slskd
+
+volumes:
+  state-db:

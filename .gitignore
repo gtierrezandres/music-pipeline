@@ -1,0 +1,7 @@
+.env
+data/
+config/slskd/*
+!config/slskd/slskd.yml
+__pycache__/
+*.pyc
+.DS_Store

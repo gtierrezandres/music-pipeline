@@ -51,10 +51,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     fix_artwork = sub.add_parser(
         "fix-artwork",
-        help="rewrite one artist's covers from MusicBrainz (when embedded art is wrong)",
+        help="rewrite an artist's covers from MusicBrainz (when embedded art is wrong)",
     )
-    fix_artwork.add_argument("artist", help="artist name, e.g. 'Bad Bunny'")
-
+    fix_artwork.add_argument(
+        "artists",
+        nargs="+",
+        metavar="ARTIST",
+        help="one or more artist names, e.g. 'Bad Bunny' 'Frank Ocean'",
+    )
     tidy = sub.add_parser(
         "tidy-library",
         help="merge duplicate album folders and quarantine conflicting copies",
@@ -100,8 +104,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "fix-artwork":
-            covers, artists = fix_artist_artwork(config, db, args.artist)
-            print(f"cover.jpg rewritten for {covers} album(s), artist.jpg for {artists} artist(s)")
+            for artist in args.artists:
+                covers, artists = fix_artist_artwork(config, db, artist)
+                print(
+                    f"{artist}: cover.jpg rewritten for {covers} album(s), "
+                    f"artist.jpg for {artists} artist(s)"
+                )
             return 0
 
         if args.command == "tidy-library":

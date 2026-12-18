@@ -28,6 +28,7 @@ class Config:
     max_attempts: int
     max_candidates: int
     max_parallel_downloads: int
+    lyrics_workers: int
 
 
 def _env(name: str, default: str | None) -> str | None:
@@ -65,6 +66,7 @@ def load_config() -> Config:
         max_attempts=_env_int("MAX_ATTEMPTS", 5),
         max_candidates=_env_int("MAX_CANDIDATES", 5),
         max_parallel_downloads=_env_int("MAX_PARALLEL_DOWNLOADS", 4),
+        lyrics_workers=_env_int("LYRICS_WORKERS", 4),
     )
 
 

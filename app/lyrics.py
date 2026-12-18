@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import requests
@@ -16,17 +18,21 @@ log = logging.getLogger(__name__)
 
 LRCLIB_BASE_URL = "https://lrclib.net/api"
 HEADERS = {"User-Agent": "music-pipeline/1.0 (personal music library tool)"}
-MIN_REQUEST_INTERVAL_S = 1.0
+# Global spacing between request starts; with several workers this caps the
+# request rate while still allowing parallelism (LRCLIB is a free service).
+MIN_REQUEST_INTERVAL_S = 0.25
 
 _last_request_at = 0.0
+_rate_lock = threading.Lock()
 
 
 def _throttle() -> None:
     global _last_request_at
-    wait = MIN_REQUEST_INTERVAL_S - (time.monotonic() - _last_request_at)
-    if wait > 0:
-        time.sleep(wait)
-    _last_request_at = time.monotonic()
+    with _rate_lock:
+        wait = MIN_REQUEST_INTERVAL_S - (time.monotonic() - _last_request_at)
+        if wait > 0:
+            time.sleep(wait)
+        _last_request_at = time.monotonic()
 
 
 def _get(path: str, params: dict[str, object]) -> object | None:
@@ -117,17 +123,32 @@ def ensure_lyrics(track: TrackRow, audio_path: Path) -> bool:
 
 
 def backfill_lyrics(config: Config, db: Database) -> tuple[int, int]:
-    """Fetch lyrics for every imported track that has none yet."""
-    written = 0
-    missing = 0
+    """Fetch lyrics for every imported track that has none yet, in parallel."""
+    targets = []
     for track in db.done_tracks_in_order():
         if not track.library_path:
             continue
         path = Path(track.library_path)
         if not path.exists() or lyrics_path(path).exists():
             continue
-        if ensure_lyrics(track, path):
-            written += 1
-        else:
-            missing += 1
+        targets.append((track, path))
+
+    written = 0
+    missing = 0
+    with ThreadPoolExecutor(max_workers=config.lyrics_workers) as executor:
+        futures = {
+            executor.submit(ensure_lyrics, track, path): track for track, path in targets
+        }
+        for future in as_completed(futures):
+            track = futures[future]
+            try:
+                found = future.result()
+            except OSError as error:
+                log.warning("could not write lyrics for %s: %s", track.title, error)
+                missing += 1
+                continue
+            if found:
+                written += 1
+            else:
+                missing += 1
     return written, missing

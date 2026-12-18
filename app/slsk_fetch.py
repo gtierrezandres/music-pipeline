@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 from artwork import ensure_artist_image, write_album_cover
 from config import Config
 from db import Database, utc_now
+from internet_archive import download as archive_download
 from library import (
     backfill_library_paths,
     cleanup_empty_dirs,
@@ -314,6 +315,29 @@ def _enqueue_with_retries(
     return None, last_error
 
 
+def _try_internet_archive(config: Config, db: Database, track: TrackRow) -> str | None:
+    """Download from archive.org when Soulseek has nothing. None if unavailable."""
+    path = archive_download(track, config.downloads_dir)
+    if path is None:
+        return None
+    pseudo = Candidate(
+        username="Internet Archive",
+        filename=path.name,
+        size=path.stat().st_size,
+        extension=path.suffix,
+        bitrate=None,
+        length_s=None,
+        score=0.0,
+    )
+    db.record_attempt(track.spotify_id, pseudo, "downloaded", str(path))
+    log.info(
+        "%s - %s: using Internet Archive fallback",
+        ", ".join(track.artists),
+        track.title,
+    )
+    return "done" if _finish_track(config, db, track, path) else "failed"
+
+
 def _dispatch_track(
     config: Config,
     db: Database,
@@ -353,6 +377,9 @@ def _dispatch_track(
 
     candidates = _search_with_fallback(config, slskd, track)
     if not candidates:
+        archive = _try_internet_archive(config, db, track)
+        if archive is not None:
+            return archive
         db.update_status(track.spotify_id, "failed", "no matching candidates")
         return "failed"
 
@@ -387,6 +414,10 @@ def _dispatch_track(
         busy_users.add(candidate.username)
         log.info("downloading: %s from %s", candidate.filename, candidate.username)
         return "dispatched"
+
+    archive = _try_internet_archive(config, db, track)
+    if archive is not None:
+        return archive
 
     db.update_status(track.spotify_id, "failed", "all candidates exhausted")
     log.warning(

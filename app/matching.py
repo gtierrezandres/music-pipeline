@@ -82,7 +82,7 @@ def _extension(file_data: dict[str, Any], filename: str) -> str:
     return PurePosixPath(filename.replace("\\", "/")).suffix.lower()
 
 
-def _artist_matches(name: str, tokens: set[str]) -> bool:
+def artist_matches(name: str, tokens: set[str]) -> bool:
     parts = [
         token
         for token in normalize(name).split()
@@ -132,7 +132,7 @@ def score_candidate(
         return None
 
     artist_names = (*track.artists, track.album_artist)
-    if not any(_artist_matches(name, tokens) for name in artist_names if name):
+    if not any(artist_matches(name, tokens) for name in artist_names if name):
         return None
 
     title_norm = normalize(track.title)

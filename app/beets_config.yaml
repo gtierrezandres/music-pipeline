@@ -1,6 +1,7 @@
 # beets configuration used by the pipeline (beet -c /app/beets_config.yaml ...)
+# The CLI also passes -d (music dir) and -l (library db), which override these.
 directory: /music
-library: /state/beets.db
+library: /db/beets.db
 
 import:
   move: yes
@@ -10,14 +11,28 @@ import:
   # skipping them as duplicates.
   duplicate_action: upgrade
 
+# Spotify-style layout: Artist/Album/Track - Title.
 paths:
-  default: $albumartist/$album ($year)/$track - $title
-  singleton: Non-Album/$artist - $title
+  default: $albumartist/$album/$track - $title
+  singleton: $albumartist/$album/$track - $title
 
-# Keep filenames safe on SMB/NFS shares.
+# Keep filenames portable across Linux, macOS and Windows shares.
 replace:
   '[\\/]': _
   '[\x00-\x1f]': ''
+  '[<>:"\?\*\|]': _
   '\.$': ''
+  '^\s+': ''
+  '\s+$': ''
 
-plugins: []
+plugins: [fetchart, embedart]
+
+# Album/track artwork: cover.jpg in each album folder ...
+fetchart:
+  auto: yes
+  sources: [itunes, coverart]
+  art_filename: cover
+
+# ... and embedded into every file, which is what Jellyfin prefers.
+embedart:
+  auto: yes

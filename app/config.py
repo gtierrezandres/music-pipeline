@@ -17,6 +17,7 @@ class Config:
     db_dir: Path
     beets_config: Path
     beets_db: Path
+    playlist_name: str
     jellyfin_url: str | None
     jellyfin_api_key: str | None
     search_timeout_s: int
@@ -53,6 +54,7 @@ def load_config() -> Config:
         db_dir=db_dir,
         beets_config=Path(_env("BEETS_CONFIG", str(Path(__file__).parent / "beets_config.yaml")) or ""),
         beets_db=db_dir / "beets.db",
+        playlist_name=_env("PLAYLIST_NAME", "Liked Songs") or "Liked Songs",
         jellyfin_url=_env("JELLYFIN_URL", None),
         jellyfin_api_key=_env("JELLYFIN_API_KEY", None),
         search_timeout_s=_env_int("SEARCH_TIMEOUT_S", 60),

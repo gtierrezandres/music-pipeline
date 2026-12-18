@@ -14,11 +14,14 @@ from pathlib import Path, PurePosixPath
 
 from config import Config
 from db import Database, utc_now
+from artwork import ensure_artist_image
 from library import (
     cleanup_empty_dirs,
     import_download,
     library_has_track,
+    library_path,
     refresh_jellyfin,
+    resolve_library_paths,
 )
 from matching import build_query, clean_title, collect_candidates
 from models import Candidate, FetchSummary, ReconcileResult, TrackRow
@@ -80,16 +83,54 @@ def _count(value: object) -> int:
 
 def _finish_track(config: Config, db: Database, track: TrackRow, path: Path) -> bool:
     db.update_status(track.spotify_id, "importing", None)
-    imported, detail = import_download(config, path, track)
+    track_number = track.track_number or db.track_number_hint(track)
+    imported, detail = import_download(config, path, track, track_number)
     cleanup_empty_dirs(config.downloads_dir, path)
     if imported:
-        db.set_local_path(track.spotify_id, str(path))
+        final_path = library_path(config, track)
+        if final_path is not None:
+            db.set_library_path(track.spotify_id, str(final_path))
+            artist_name = track.album_artist or (track.artists[0] if track.artists else "")
+            ensure_artist_image(final_path.parent.parent, artist_name)
         db.update_status(track.spotify_id, "done", None)
         log.info("imported %s - %s (%s)", ", ".join(track.artists), track.title, detail)
+        write_playlist(config, db)
         return True
     db.update_status(track.spotify_id, "failed", detail)
     log.error("could not import %s: %s", path, detail)
     return False
+
+
+def backfill_library_paths(config: Config, db: Database) -> int:
+    """Record final paths for tracks imported before library tracking existed."""
+    missing = [track for track in db.done_tracks_in_order() if not track.library_path]
+    resolved = resolve_library_paths(config, missing)
+    if not resolved:
+        return 0
+    db.set_library_paths({spotify_id: str(path) for spotify_id, path in resolved.items()})
+    log.info("backfilled library paths for %d track(s)", len(resolved))
+    return len(resolved)
+
+
+def write_playlist(config: Config, db: Database) -> Path:
+    """Write the Jellyfin playlist in the original Spotify order."""
+    lines = ["#EXTM3U"]
+    for track in db.done_tracks_in_order():
+        if not track.library_path:
+            continue
+        path = Path(track.library_path)
+        try:
+            relative = path.relative_to(config.music_dir)
+        except ValueError:
+            relative = path
+        lines.append(
+            f"#EXTINF:{track.duration_ms // 1000},{', '.join(track.artists)} - {track.title}"
+        )
+        lines.append(str(relative))
+    playlist = config.music_dir / f"{config.playlist_name}.m3u"
+    playlist.parent.mkdir(parents=True, exist_ok=True)
+    playlist.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return playlist
 
 
 def _requeue_or_fail(
@@ -448,6 +489,7 @@ def run_fetch(
         tried: dict[str, set[tuple[str, str]]] = {}
         parked: list[tuple[float, TrackRow]] = []
         stop = False
+        backfill_library_paths(config, db)
         while not stop:
             try:
                 result = _reconcile_active(config, db, slskd, tried)
@@ -517,6 +559,7 @@ def run_fetch(
                 time.sleep(config.poll_interval_s)
 
         refresh_jellyfin(config)
+        write_playlist(config, db)
 
     report_path = write_report(config, db)
     print(

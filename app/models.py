@@ -18,6 +18,7 @@ class Track:
     duration_ms: int
     isrc: str
     added_at: str
+    position: int
 
 
 @dataclass(frozen=True)
@@ -33,12 +34,14 @@ class TrackRow:
     duration_ms: int
     isrc: str
     added_at: str
+    position: int
     status: str
     attempts: int
     slsk_username: str | None
     slsk_filename: str | None
     slsk_size: int | None
     local_path: str | None
+    library_path: str | None
     error: str | None
     updated_at: str
 

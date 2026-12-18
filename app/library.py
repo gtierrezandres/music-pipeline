@@ -53,7 +53,38 @@ def _run_beets(config: Config, arguments: list[str]) -> subprocess.CompletedProc
     return subprocess.run(command, capture_output=True, text=True, check=False)
 
 
-def _set_id3_tags(tags: ID3, track: TrackRow) -> None:
+def resolve_library_paths(config: Config, tracks: list[TrackRow]) -> dict[str, Path]:
+    """Final paths for several tracks, using a single beets DB connection."""
+    if not config.beets_db.exists() or not tracks:
+        return {}
+    connection = sqlite3.connect(config.beets_db)
+    resolved: dict[str, Path] = {}
+    try:
+        for track in tracks:
+            artist = track.album_artist or (track.artists[0] if track.artists else "")
+            row = connection.execute(
+                """
+                SELECT path FROM items
+                WHERE lower(albumartist) = lower(?) AND lower(title) = lower(?)
+                ORDER BY id DESC LIMIT 1
+                """,
+                (artist, track.title),
+            ).fetchone()
+            if row is None or not row[0]:
+                continue
+            stored = row[0].decode("utf-8") if isinstance(row[0], bytes) else str(row[0])
+            resolved[track.spotify_id] = config.music_dir / stored
+    finally:
+        connection.close()
+    return resolved
+
+
+def library_path(config: Config, track: TrackRow) -> Path | None:
+    """Final path of the track in the beets library, if it was imported."""
+    return resolve_library_paths(config, [track]).get(track.spotify_id)
+
+
+def _set_id3_tags(tags: ID3, track: TrackRow, track_number: int) -> None:
     """Formats like WAV/AIFF expose raw ID3 frames even in easy mode."""
     tags["TIT2"] = TIT2(encoding=3, text=track.title)
     tags["TPE1"] = TPE1(encoding=3, text=", ".join(track.artists))
@@ -64,13 +95,13 @@ def _set_id3_tags(tags: ID3, track: TrackRow) -> None:
     tags["TALB"] = TALB(encoding=3, text=track.album or "Singles")
     if track.year:
         tags["TDRC"] = TDRC(encoding=3, text=track.year)
-    if track.track_number:
-        tags["TRCK"] = TRCK(encoding=3, text=str(track.track_number))
+    if track_number > 0 and "TRCK" not in tags:
+        tags["TRCK"] = TRCK(encoding=3, text=str(track_number))
     if track.disc_number:
         tags["TPOS"] = TPOS(encoding=3, text=str(track.disc_number))
 
 
-def _set_easy_tags(audio: FileType, track: TrackRow) -> None:
+def _set_easy_tags(audio: FileType, track: TrackRow, track_number: int) -> None:
     audio["title"] = [track.title]
     audio["artist"] = [", ".join(track.artists)]
     audio["albumartist"] = [
@@ -79,13 +110,13 @@ def _set_easy_tags(audio: FileType, track: TrackRow) -> None:
     audio["album"] = [track.album or "Singles"]
     if track.year:
         audio["date"] = [track.year]
-    if track.track_number:
-        audio["tracknumber"] = [str(track.track_number)]
+    if track_number > 0 and not audio.get("tracknumber"):
+        audio["tracknumber"] = [str(track_number)]
     if track.disc_number:
         audio["discnumber"] = [str(track.disc_number)]
 
 
-def tag_with_spotify_metadata(path: Path, track: TrackRow) -> None:
+def tag_with_spotify_metadata(path: Path, track: TrackRow, track_number: int) -> None:
     audio = MutagenFile(path, easy=True)
     if audio is None:
         log.warning("could not read tags from %s", path)
@@ -94,34 +125,32 @@ def tag_with_spotify_metadata(path: Path, track: TrackRow) -> None:
         audio.add_tags()
     tags = audio.tags
     if isinstance(tags, ID3) and not isinstance(tags, EasyID3):
-        _set_id3_tags(tags, track)
+        _set_id3_tags(tags, track, track_number)
     else:
-        _set_easy_tags(audio, track)
+        _set_easy_tags(audio, track, track_number)
     audio.save()
 
 
-def import_download(config: Config, path: Path, track: TrackRow) -> tuple[bool, str]:
+def import_download(
+    config: Config, path: Path, track: TrackRow, track_number: int
+) -> tuple[bool, str]:
     if library_has_track(config, track):
         path.unlink(missing_ok=True)
         return True, "already in library"
 
-    result = _run_beets(config, ["import", "-q", str(path)])
-    if result.returncode != 0:
-        log.warning("beets import failed for %s: %s", path, result.stderr.strip())
-    if not path.exists():
-        return True, "imported by beets"
-
     try:
-        tag_with_spotify_metadata(path, track)
+        tag_with_spotify_metadata(path, track, track_number)
     except (MutagenError, TypeError, ValueError, KeyError) as error:
         log.exception("could not tag %s", path)
         return False, f"could not tag {path.name}: {error}"
 
+    # Import as-is so the Spotify naming from the CSV is preserved instead of
+    # being replaced with MusicBrainz metadata.
     result = _run_beets(config, ["import", "-q", "-A", str(path)])
     if result.returncode != 0:
         return False, f"beets import failed: {result.stderr.strip()[:300]}"
     if not path.exists():
-        return True, "imported as-is"
+        return True, "imported"
     output = (result.stdout or result.stderr or "").strip().splitlines()
     tail = " / ".join(output[-3:])[:300]
     return False, f"beets left the file in place: {tail}"

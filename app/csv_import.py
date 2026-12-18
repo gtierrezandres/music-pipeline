@@ -65,7 +65,7 @@ def _as_int(value: str, default: int) -> int:
         return default
 
 
-def _row_to_track(row: dict[str, Any], columns: dict[str, str]) -> Track | None:
+def _row_to_track(row: dict[str, Any], columns: dict[str, str], position: int) -> Track | None:
     spotify_id = _track_id(str(row.get(columns["track_id"], "")))
     title = str(row.get(columns["title"], "")).strip()
     if spotify_id is None or not title:
@@ -87,6 +87,7 @@ def _row_to_track(row: dict[str, Any], columns: dict[str, str]) -> Track | None:
         duration_ms=_as_int(str(row.get(columns.get("duration_ms", ""), "")), 0),
         isrc=str(row.get(columns.get("isrc", ""), "")).strip(),
         added_at=str(row.get(columns.get("added_at", ""), "")).strip(),
+        position=position,
     )
 
 
@@ -109,8 +110,8 @@ def import_exportify_csv(config: Config, db: Database, source: str) -> ExportSum
                 "CSV is missing a track id or title column; "
                 f"found headers: {reader.fieldnames}"
             )
-        for row in reader:
-            track = _row_to_track(row, columns)
+        for position, row in enumerate(reader):
+            track = _row_to_track(row, columns, position)
             if track is None:
                 skipped += 1
                 continue

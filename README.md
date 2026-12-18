@@ -140,6 +140,12 @@ stuck in a peer's queue. Searches stop early once enough candidates are found.
 Tracks that exhaust their candidates are marked `failed` and listed in
 `report.md`.
 
+When Soulseek has nothing for a track, the Internet Archive (archive.org) is
+searched as a fallback: items must match the artist and title, and live or
+alternate versions are rejected by the same rules. This mostly helps with
+public-domain, netlabel and archive releases - commercial studio tracks are
+rarely there.
+
 The queue is durable: state lives in SQLite, slskd keeps its transfers between
 runs, and an interrupted run resumes on the next one.
 

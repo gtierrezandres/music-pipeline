@@ -9,6 +9,7 @@ import sys
 from config import load_config, require_slskd
 from csv_import import import_exportify_csv
 from db import Database
+from library import backfill_artwork
 from slsk_fetch import run_fetch
 from slskd_client import SlskdClient
 
@@ -43,6 +44,10 @@ def _build_parser() -> argparse.ArgumentParser:
     pipeline.add_argument("--limit", type=int, default=None, help="process at most N tracks")
 
     sub.add_parser("status", help="show track counts by state")
+    sub.add_parser(
+        "backfill-artwork",
+        help="fetch missing cover/artist artwork for the existing library",
+    )
     return parser
 
 
@@ -70,6 +75,11 @@ def main(argv: list[str] | None = None) -> int:
                 print("No tracks yet. Run `import-csv` or `pipeline` first.")
             for status in sorted(counts):
                 print(f"{status}: {counts[status]}")
+            return 0
+
+        if args.command == "backfill-artwork":
+            written = backfill_artwork(config, db)
+            print(f"artist artwork written for {written} artist(s)")
             return 0
 
         slskd = SlskdClient(config.slskd_url, require_slskd(config), 30)

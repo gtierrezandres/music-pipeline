@@ -30,6 +30,9 @@ plugins: [fetchart, embedart]
 # Album/track artwork: cover.jpg in each album folder ...
 fetchart:
   auto: yes
+  # Without this, beets skips web sources for as-is imports - and we always
+  # import as-is to preserve the Spotify naming.
+  fetch_for_asis: yes
   sources: [itunes, coverart]
   art_filename: cover
 

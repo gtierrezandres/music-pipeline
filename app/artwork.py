@@ -1,4 +1,4 @@
-"""Artist artwork via the iTunes Search API (no API key required)."""
+"""Artist artwork via the Deezer API (no API key required)."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ import requests
 
 log = logging.getLogger(__name__)
 
-ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
-# iTunes allows roughly 20 requests per minute; stay well below that.
-MIN_REQUEST_INTERVAL_S = 2.5
+DEEZER_SEARCH_URL = "https://api.deezer.com/search/artist"
+# Deezer allows ~50 requests per 5 seconds; stay far below that.
+MIN_REQUEST_INTERVAL_S = 1.0
 
 _last_request_at = 0.0
 
@@ -36,12 +36,10 @@ def ensure_artist_image(artist_dir: Path, artist_name: str) -> bool:
     _throttle()
     try:
         response = requests.get(
-            ITUNES_SEARCH_URL,
-            params={"term": artist_name, "entity": "musicArtist", "limit": 1},
-            timeout=15,
+            DEEZER_SEARCH_URL, params={"q": artist_name, "limit": 1}, timeout=15
         )
         response.raise_for_status()
-        results = response.json().get("results") or []
+        results = response.json().get("data") or []
     except (requests.RequestException, ValueError) as error:
         log.warning("could not look up artist artwork for %s: %s", artist_name, error)
         return False
@@ -50,10 +48,9 @@ def ensure_artist_image(artist_dir: Path, artist_name: str) -> bool:
         log.info("no artist artwork found for %s", artist_name)
         return False
 
-    artwork_url = str(results[0].get("artworkUrl100") or "")
+    artwork_url = str(results[0].get("picture_xl") or results[0].get("picture_big") or "")
     if not artwork_url:
         return False
-    artwork_url = artwork_url.replace("100x100", "600x600")
 
     _throttle()
     try:

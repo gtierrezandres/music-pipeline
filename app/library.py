@@ -13,7 +13,9 @@ from mutagen import FileType, MutagenError
 from mutagen.easyid3 import EasyID3
 from mutagen.id3 import ID3, TALB, TDRC, TIT2, TPOS, TPE1, TPE2, TRCK
 
+from artwork import ensure_artist_image
 from config import Config
+from db import Database
 from models import TrackRow
 
 log = logging.getLogger(__name__)
@@ -178,3 +180,26 @@ def refresh_jellyfin(config: Config) -> None:
         log.info("requested a Jellyfin library scan")
     except requests.RequestException as error:
         log.warning("Jellyfin library scan request failed: %s", error)
+
+
+def backfill_artwork(config: Config, db: Database) -> int:
+    """Fetch missing cover.jpg/artist.jpg for everything already in the library."""
+    result = _run_beets(config, ["fetchart"])
+    if result.returncode != 0:
+        log.warning("beets fetchart failed: %s", result.stderr.strip()[:300])
+
+    written = 0
+    seen: set[Path] = set()
+    for track in db.done_tracks_in_order():
+        if not track.library_path:
+            continue
+        artist_dir = Path(track.library_path).parent.parent
+        if artist_dir in seen:
+            continue
+        seen.add(artist_dir)
+        if (artist_dir / "artist.jpg").exists():
+            continue
+        artist = track.album_artist or (track.artists[0] if track.artists else "")
+        if ensure_artist_image(artist_dir, artist):
+            written += 1
+    return written

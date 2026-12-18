@@ -113,6 +113,7 @@ Copy `.env.example` to `.env`. Only the first group is required.
 | `app retry` | Reset the attempt budget and retry failed tracks |
 | `app status` | Counts per state |
 | `app backfill-artwork` | Fill in missing/wrong cover.jpg and artist.jpg for the library |
+| `app fix-artwork ARTIST` | Rewrite one artist's covers from MusicBrainz/CAA |
 | `app fetch --dry-run --limit 5` | Search and rank without downloading |
 
 `--dry-run` and `--limit N` also work on `pipeline` and `retry`. `-v` before the
@@ -152,13 +153,15 @@ is triggered after each run; otherwise Jellyfin's scheduled scan picks files up.
 Each import also writes artwork next to the music:
 
 - `cover.jpg` per album folder - taken from the file's own embedded artwork
-  when available (the sharer's rip art is usually the correct release), with an
-  iTunes album lookup as fallback.
+  when available (the sharer's rip art is usually the correct release), with
+  MusicBrainz/Cover Art Archive and iTunes album lookups as fallbacks.
 - `artist.jpg` per artist folder - the artist photo from Wikipedia (English,
   then Spanish), using a descriptive User-Agent as Wikimedia requires.
 
-`app backfill-artwork` re-runs this over the whole library, replacing
-text-matched covers with embedded art where possible.
+`app backfill-artwork` re-runs this over the whole library. Embedded art is
+normally right, but if an artist's covers are wrong (e.g. a file tagged with a
+different single's art), `app fix-artwork "Artist Name"` rewrites them from
+MusicBrainz, which is matched by exact release-group title.
 
 ## Daily retry cron
 

@@ -9,7 +9,7 @@ import sys
 from config import load_config, require_slskd
 from csv_import import import_exportify_csv
 from db import Database
-from library import backfill_artwork
+from library import backfill_artwork, fix_artist_artwork
 from slsk_fetch import run_fetch
 from slskd_client import SlskdClient
 
@@ -48,6 +48,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "backfill-artwork",
         help="fetch missing cover/artist artwork for the existing library",
     )
+    fix_artwork = sub.add_parser(
+        "fix-artwork",
+        help="rewrite one artist's covers from MusicBrainz (when embedded art is wrong)",
+    )
+    fix_artwork.add_argument("artist", help="artist name, e.g. 'Bad Bunny'")
     return parser
 
 
@@ -80,6 +85,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "backfill-artwork":
             covers, artists = backfill_artwork(config, db)
             print(f"cover.jpg written for {covers} album(s), artist.jpg for {artists} artist(s)")
+            return 0
+
+        if args.command == "fix-artwork":
+            covers, artists = fix_artist_artwork(config, db, args.artist)
+            print(f"cover.jpg rewritten for {covers} album(s), artist.jpg for {artists} artist(s)")
             return 0
 
         slskd = SlskdClient(config.slskd_url, require_slskd(config), 30)

@@ -13,7 +13,7 @@ from mutagen import FileType, MutagenError
 from mutagen.easyid3 import EasyID3
 from mutagen.id3 import ID3, TALB, TDRC, TIT2, TPOS, TPE1, TPE2, TRCK
 
-from artwork import ensure_artist_image, write_album_cover
+from artwork import ensure_artist_image, musicbrainz_album_art, write_album_cover
 from config import Config
 from db import Database
 from matching import AUDIO_EXTENSIONS
@@ -181,6 +181,35 @@ def refresh_jellyfin(config: Config) -> None:
         log.info("requested a Jellyfin library scan")
     except requests.RequestException as error:
         log.warning("Jellyfin library scan request failed: %s", error)
+
+
+def fix_artist_artwork(config: Config, db: Database, artist_name: str) -> tuple[int, int]:
+    """Rewrite one artist's covers from MusicBrainz/CAA, ignoring embedded art."""
+    albums: dict[Path, str] = {}
+    for track in db.done_tracks_in_order():
+        if not track.library_path:
+            continue
+        artist = track.album_artist or (track.artists[0] if track.artists else "")
+        if artist.lower() != artist_name.lower():
+            continue
+        albums.setdefault(Path(track.library_path).parent, track.album)
+
+    covers = 0
+    for album_dir, album in sorted(albums.items()):
+        data = musicbrainz_album_art(artist_name, album)
+        if data:
+            album_dir.mkdir(parents=True, exist_ok=True)
+            (album_dir / "cover.jpg").write_bytes(data)
+            covers += 1
+        else:
+            log.info("no MusicBrainz artwork for %s - %s", artist_name, album)
+
+    artists = 0
+    for artist_dir in {album_dir.parent for album_dir in albums}:
+        existed = (artist_dir / "artist.jpg").exists()
+        if ensure_artist_image(artist_dir, artist_name) and not existed:
+            artists += 1
+    return covers, artists
 
 
 def backfill_artwork(config: Config, db: Database) -> tuple[int, int]:

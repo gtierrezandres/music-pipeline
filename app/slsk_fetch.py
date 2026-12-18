@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from config import Config
 from db import Database, utc_now
-from artwork import ensure_artist_image
+from artwork import ensure_artist_image, write_album_cover
 from library import (
     cleanup_empty_dirs,
     import_download,
@@ -91,6 +91,9 @@ def _finish_track(config: Config, db: Database, track: TrackRow, path: Path) -> 
         if final_path is not None:
             db.set_library_path(track.spotify_id, str(final_path))
             artist_name = track.album_artist or (track.artists[0] if track.artists else "")
+            source = write_album_cover(final_path.parent, [final_path], artist_name, track.album)
+            if source == "none":
+                log.debug("no cover art found for %s", final_path.parent.name)
             ensure_artist_image(final_path.parent.parent, artist_name)
         db.update_status(track.spotify_id, "done", None)
         log.info("imported %s - %s (%s)", ", ".join(track.artists), track.title, detail)

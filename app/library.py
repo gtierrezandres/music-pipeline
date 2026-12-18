@@ -13,9 +13,10 @@ from mutagen import FileType, MutagenError
 from mutagen.easyid3 import EasyID3
 from mutagen.id3 import ID3, TALB, TDRC, TIT2, TPOS, TPE1, TPE2, TRCK
 
-from artwork import ensure_artist_image
+from artwork import ensure_artist_image, write_album_cover
 from config import Config
 from db import Database
+from matching import AUDIO_EXTENSIONS
 from models import TrackRow
 
 log = logging.getLogger(__name__)
@@ -182,24 +183,39 @@ def refresh_jellyfin(config: Config) -> None:
         log.warning("Jellyfin library scan request failed: %s", error)
 
 
-def backfill_artwork(config: Config, db: Database) -> int:
-    """Fetch missing cover.jpg/artist.jpg for everything already in the library."""
-    result = _run_beets(config, ["fetchart"])
-    if result.returncode != 0:
-        log.warning("beets fetchart failed: %s", result.stderr.strip()[:300])
+def backfill_artwork(config: Config, db: Database) -> tuple[int, int]:
+    """Fill in missing cover.jpg/artist.jpg for everything in the library.
 
-    written = 0
-    seen: set[Path] = set()
+    Existing cover.jpg files are replaced when embedded art or Deezer art is
+    available, since text-matched web art is often wrong.
+    """
+    covers = 0
+    artists = 0
+    seen_albums: set[Path] = set()
+    seen_artists: set[Path] = set()
     for track in db.done_tracks_in_order():
         if not track.library_path:
             continue
-        artist_dir = Path(track.library_path).parent.parent
-        if artist_dir in seen:
-            continue
-        seen.add(artist_dir)
-        if (artist_dir / "artist.jpg").exists():
-            continue
-        artist = track.album_artist or (track.artists[0] if track.artists else "")
-        if ensure_artist_image(artist_dir, artist):
-            written += 1
-    return written
+        path = Path(track.library_path)
+        album_dir = path.parent
+        artist_name = track.album_artist or (track.artists[0] if track.artists else "")
+
+        if album_dir not in seen_albums:
+            seen_albums.add(album_dir)
+            audio_files = [
+                entry
+                for entry in sorted(album_dir.iterdir())
+                if entry.is_file() and entry.suffix.lower() in AUDIO_EXTENSIONS
+            ]
+            source = write_album_cover(album_dir, audio_files or [path], artist_name, track.album)
+            if source != "none":
+                covers += 1
+                log.info("cover.jpg for %s (%s)", album_dir.name, source)
+
+        artist_dir = album_dir.parent
+        if artist_dir not in seen_artists:
+            seen_artists.add(artist_dir)
+            if not (artist_dir / "artist.jpg").exists():
+                if ensure_artist_image(artist_dir, artist_name):
+                    artists += 1
+    return covers, artists

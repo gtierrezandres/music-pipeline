@@ -78,8 +78,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "backfill-artwork":
-            written = backfill_artwork(config, db)
-            print(f"artist artwork written for {written} artist(s)")
+            covers, artists = backfill_artwork(config, db)
+            print(f"cover.jpg written for {covers} album(s), artist.jpg for {artists} artist(s)")
             return 0
 
         slskd = SlskdClient(config.slskd_url, require_slskd(config), 30)

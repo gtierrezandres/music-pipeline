@@ -112,6 +112,7 @@ Copy `.env.example` to `.env`. Only the first group is required.
 | `app fetch` | Download pending tracks only |
 | `app retry` | Reset the attempt budget and retry failed tracks |
 | `app status` | Counts per state |
+| `app backfill-artwork` | Fill in missing/wrong cover.jpg and artist.jpg for the library |
 | `app fetch --dry-run --limit 5` | Search and rank without downloading |
 
 `--dry-run` and `--limit N` also work on `pipeline` and `retry`. `-v` before the
@@ -145,6 +146,19 @@ runs, and an interrupted run resumes on the next one.
 `data/music` is the library folder - point Jellyfin's music library at it (or
 at the same host path). With `JELLYFIN_URL` and `JELLYFIN_API_KEY` set, a scan
 is triggered after each run; otherwise Jellyfin's scheduled scan picks files up.
+
+## Artwork
+
+Each import also writes artwork next to the music:
+
+- `cover.jpg` per album folder - taken from the file's own embedded artwork
+  when available (the sharer's rip art is usually the correct release), with an
+  iTunes album lookup as fallback.
+- `artist.jpg` per artist folder - the artist photo from Wikipedia (English,
+  then Spanish), using a descriptive User-Agent as Wikimedia requires.
+
+`app backfill-artwork` re-runs this over the whole library, replacing
+text-matched covers with embedded art where possible.
 
 ## Daily retry cron
 

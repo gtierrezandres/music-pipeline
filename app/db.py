@@ -195,6 +195,13 @@ class Database:
         )
         self.connection.commit()
 
+    def clear_library_paths(self) -> int:
+        cursor = self.connection.execute(
+            "UPDATE tracks SET library_path = NULL WHERE library_path IS NOT NULL"
+        )
+        self.connection.commit()
+        return cursor.rowcount
+
     def done_tracks_in_order(self) -> list[TrackRow]:
         rows = self.connection.execute(
             "SELECT * FROM tracks WHERE status = 'done' ORDER BY position, title"

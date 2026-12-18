@@ -16,12 +16,13 @@ from config import Config
 from db import Database, utc_now
 from artwork import ensure_artist_image, write_album_cover
 from library import (
+    backfill_library_paths,
     cleanup_empty_dirs,
     import_download,
     library_has_track,
     library_path,
     refresh_jellyfin,
-    resolve_library_paths,
+    write_playlist,
 )
 from matching import build_query, clean_title, collect_candidates
 from models import Candidate, FetchSummary, ReconcileResult, TrackRow
@@ -102,38 +103,6 @@ def _finish_track(config: Config, db: Database, track: TrackRow, path: Path) -> 
     db.update_status(track.spotify_id, "failed", detail)
     log.error("could not import %s: %s", path, detail)
     return False
-
-
-def backfill_library_paths(config: Config, db: Database) -> int:
-    """Record final paths for tracks imported before library tracking existed."""
-    missing = [track for track in db.done_tracks_in_order() if not track.library_path]
-    resolved = resolve_library_paths(config, missing)
-    if not resolved:
-        return 0
-    db.set_library_paths({spotify_id: str(path) for spotify_id, path in resolved.items()})
-    log.info("backfilled library paths for %d track(s)", len(resolved))
-    return len(resolved)
-
-
-def write_playlist(config: Config, db: Database) -> Path:
-    """Write the Jellyfin playlist in the original Spotify order."""
-    lines = ["#EXTM3U"]
-    for track in db.done_tracks_in_order():
-        if not track.library_path:
-            continue
-        path = Path(track.library_path)
-        try:
-            relative = path.relative_to(config.music_dir)
-        except ValueError:
-            relative = path
-        lines.append(
-            f"#EXTINF:{track.duration_ms // 1000},{', '.join(track.artists)} - {track.title}"
-        )
-        lines.append(str(relative))
-    playlist = config.music_dir / f"{config.playlist_name}.m3u"
-    playlist.parent.mkdir(parents=True, exist_ok=True)
-    playlist.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return playlist
 
 
 def _requeue_or_fail(

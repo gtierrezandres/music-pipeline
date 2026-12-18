@@ -114,6 +114,7 @@ Copy `.env.example` to `.env`. Only the first group is required.
 | `app status` | Counts per state |
 | `app backfill-artwork` | Fill in missing/wrong cover.jpg and artist.jpg for the library |
 | `app fix-artwork ARTIST` | Rewrite one artist's covers from MusicBrainz/CAA |
+| `app tidy-library [--apply]` | Merge split album folders, quarantine conflicts (report-only without `--apply`) |
 | `app fetch --dry-run --limit 5` | Search and rank without downloading |
 
 `--dry-run` and `--limit N` also work on `pipeline` and `retry`. `-v` before the

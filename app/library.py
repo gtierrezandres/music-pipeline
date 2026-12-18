@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import re
+import shutil
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -16,7 +18,7 @@ from mutagen.id3 import ID3, TALB, TDRC, TIT2, TPOS, TPE1, TPE2, TRCK
 from artwork import ensure_artist_image, musicbrainz_album_art, write_album_cover
 from config import Config
 from db import Database
-from matching import AUDIO_EXTENSIONS
+from matching import AUDIO_EXTENSIONS, normalize
 from models import TrackRow
 
 log = logging.getLogger(__name__)
@@ -215,8 +217,8 @@ def fix_artist_artwork(config: Config, db: Database, artist_name: str) -> tuple[
 def backfill_artwork(config: Config, db: Database) -> tuple[int, int]:
     """Fill in missing cover.jpg/artist.jpg for everything in the library.
 
-    Existing cover.jpg files are replaced when embedded art or Deezer art is
-    available, since text-matched web art is often wrong.
+    Existing cover.jpg files are replaced when embedded art or a verified web
+    match is available, since text-matched web art is often wrong.
     """
     covers = 0
     artists = 0
@@ -248,3 +250,205 @@ def backfill_artwork(config: Config, db: Database) -> tuple[int, int]:
                 if ensure_artist_image(artist_dir, artist_name):
                     artists += 1
     return covers, artists
+
+
+def write_playlist(config: Config, db: Database) -> Path:
+    """Write the Jellyfin playlist in the original Spotify order."""
+    lines = ["#EXTM3U"]
+    for track in db.done_tracks_in_order():
+        if not track.library_path:
+            continue
+        path = Path(track.library_path)
+        try:
+            relative = path.relative_to(config.music_dir)
+        except ValueError:
+            relative = path
+        lines.append(
+            f"#EXTINF:{track.duration_ms // 1000},{', '.join(track.artists)} - {track.title}"
+        )
+        lines.append(str(relative))
+    playlist = config.music_dir / f"{config.playlist_name}.m3u"
+    playlist.parent.mkdir(parents=True, exist_ok=True)
+    playlist.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return playlist
+
+
+def backfill_library_paths(config: Config, db: Database) -> int:
+    """Record final paths for tracks imported before library tracking existed."""
+    missing = [track for track in db.done_tracks_in_order() if not track.library_path]
+    resolved = resolve_library_paths(config, missing)
+    if not resolved:
+        return 0
+    db.set_library_paths({spotify_id: str(path) for spotify_id, path in resolved.items()})
+    log.info("backfilled library paths for %d track(s)", len(resolved))
+    return len(resolved)
+
+
+def _stored_path(value: object) -> Path:
+    text = value.decode("utf-8") if isinstance(value, bytes) else str(value)
+    return Path(text)
+
+
+def _album_key(album: str) -> str:
+    stripped = re.sub(r"\s*[\(\[]\s*(19|20)\d\d\s*[\)\]]\s*$", "", album or "").strip()
+    return normalize(stripped)
+
+
+def _quality(config: Config, row: sqlite3.Row) -> tuple[int, int]:
+    path = config.music_dir / _stored_path(row["path"])
+    try:
+        size = path.stat().st_size
+    except OSError:
+        size = 0
+    return (int(row["bitrate"] or 0), size)
+
+
+def _quote_query(value: str) -> str:
+    return '"' + value.replace('"', '\\"') + '"'
+
+
+_YEAR_SUFFIX = re.compile(r"\s*[\(\[]\s*(19|20)\d\d\s*[\)\]]\s*$")
+
+
+def _cleanup_merged_folders(config: Config) -> int:
+    """Remove folders left behind by a merge, moving stray art into the target."""
+    removed = 0
+    quarantine_root = config.state_dir / "quarantine" / "leftovers"
+    folders = sorted(
+        (path for path in config.music_dir.rglob("*") if path.is_dir()),
+        key=lambda path: len(path.parts),
+        reverse=True,
+    )
+    for folder in folders:
+        if folder == config.music_dir:
+            continue
+        entries = list(folder.iterdir())
+        if any(entry.suffix.lower() in AUDIO_EXTENSIONS for entry in entries):
+            continue
+        target = folder.with_name(_YEAR_SUFFIX.sub("", folder.name))
+        if target != folder and target.is_dir():
+            for entry in entries:
+                destination = target / entry.name
+                if not destination.exists():
+                    entry.replace(destination)
+                else:
+                    backup = quarantine_root / folder.relative_to(config.music_dir) / entry.name
+                    backup.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(entry), str(backup))
+            entries = list(folder.iterdir())
+        if not entries:
+            folder.rmdir()
+            removed += 1
+    return removed
+
+
+def tidy_library(config: Config, db: Database, apply_changes: bool) -> tuple[int, int]:
+    """Merge duplicate album folders (same artist, album with/without a year)."""
+    connection = sqlite3.connect(config.beets_db)
+    connection.row_factory = sqlite3.Row
+    try:
+        items = connection.execute(
+            "SELECT id, albumartist, album, title, track, path, bitrate FROM items"
+        ).fetchall()
+
+        groups: dict[tuple[str, str], list[sqlite3.Row]] = {}
+        for item in items:
+            key = (normalize(item["albumartist"]), _album_key(item["album"]))
+            groups.setdefault(key, []).append(item)
+
+        duplicates = {
+            key: rows
+            for key, rows in groups.items()
+            if len({_stored_path(row["path"]).parent for row in rows}) > 1
+        }
+
+        # Unify the album tag across a group so the folders actually merge.
+        retags: list[tuple[str, str, str]] = []
+        for rows in duplicates.values():
+            variants: dict[str, int] = {}
+            for row in rows:
+                variants[row["album"]] = variants.get(row["album"], 0) + 1
+
+            def rank(value: str) -> tuple[int, int]:
+                has_year = bool(re.search(r"[\(\[]\s*(19|20)\d\d\s*[\)\]]\s*$", value))
+                return (1 if has_year else 0, -variants[value])
+
+            canonical = sorted(variants, key=rank)[0]
+            artist = rows[0]["albumartist"]
+            for variant in variants:
+                if variant != canonical:
+                    retags.append((artist, variant, canonical))
+
+        # The same track in two copies of an album: keep the best one.
+        losers: list[sqlite3.Row] = []
+        for rows in duplicates.values():
+            best: dict[tuple[int, str], sqlite3.Row] = {}
+            for row in rows:
+                track_key = (int(row["track"] or 0), normalize(row["title"]))
+                current = best.get(track_key)
+                if current is None or _quality(config, row) > _quality(config, current):
+                    if current is not None:
+                        losers.append(current)
+                    best[track_key] = row
+                else:
+                    losers.append(row)
+
+        print(f"duplicate album groups: {len(duplicates)}")
+        print(f"album tag variants to unify: {len(retags)}")
+        print(f"conflicting copies to quarantine: {len(losers)}")
+        for key, rows in sorted(duplicates.items())[:12]:
+            folders = sorted({str(_stored_path(row["path"]).parent) for row in rows})
+            print(f"  {key[1][:32] or '?'}: {len(folders)} folders, {len(rows)} files")
+
+        if not apply_changes:
+            print("report only; rerun with --apply to merge and quarantine")
+            return len(duplicates), len(losers)
+
+        for artist, old_album, new_album in retags:
+            result = _run_beets(
+                config,
+                [
+                    "modify",
+                    "-y",
+                    "-M",
+                    f"album={new_album}",
+                    f"albumartist:{_quote_query(artist)}",
+                    f"album:{_quote_query(old_album)}",
+                ],
+            )
+            if result.returncode != 0:
+                log.warning(
+                    "beet modify failed for %s - %s: %s",
+                    artist,
+                    old_album,
+                    result.stderr.strip()[:200],
+                )
+
+        quarantine_root = config.state_dir / "quarantine"
+        quarantined = 0
+        for row in losers:
+            relative = _stored_path(row["path"])
+            source = config.music_dir / relative
+            if not source.exists():
+                continue
+            destination = quarantine_root / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            source.replace(destination)
+            connection.execute("DELETE FROM items WHERE id = ?", (row["id"],))
+            quarantined += 1
+        connection.commit()
+    finally:
+        connection.close()
+
+    result = _run_beets(config, ["move"])
+    if result.returncode != 0:
+        log.warning("beet move failed: %s", result.stderr.strip()[:300])
+
+    removed = _cleanup_merged_folders(config)
+    log.info("removed %d leftover folder(s) after the merge", removed)
+
+    db.clear_library_paths()
+    backfill_library_paths(config, db)
+    write_playlist(config, db)
+    refresh_jellyfin(config)
+    return len(duplicates), quarantined

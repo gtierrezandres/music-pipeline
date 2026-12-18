@@ -9,7 +9,7 @@ import sys
 from config import load_config, require_slskd
 from csv_import import import_exportify_csv
 from db import Database
-from library import backfill_artwork, fix_artist_artwork
+from library import backfill_artwork, fix_artist_artwork, tidy_library
 from slsk_fetch import run_fetch
 from slskd_client import SlskdClient
 
@@ -53,6 +53,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help="rewrite one artist's covers from MusicBrainz (when embedded art is wrong)",
     )
     fix_artwork.add_argument("artist", help="artist name, e.g. 'Bad Bunny'")
+
+    tidy = sub.add_parser(
+        "tidy-library",
+        help="merge duplicate album folders and quarantine conflicting copies",
+    )
+    tidy.add_argument(
+        "--apply",
+        action="store_true",
+        help="actually move files (default: report only)",
+    )
     return parser
 
 
@@ -90,6 +100,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "fix-artwork":
             covers, artists = fix_artist_artwork(config, db, args.artist)
             print(f"cover.jpg rewritten for {covers} album(s), artist.jpg for {artists} artist(s)")
+            return 0
+
+        if args.command == "tidy-library":
+            groups, quarantined = tidy_library(config, db, args.apply)
+            if args.apply:
+                print(f"merged {groups} duplicate album group(s), quarantined {quarantined} file(s)")
             return 0
 
         slskd = SlskdClient(config.slskd_url, require_slskd(config), 30)

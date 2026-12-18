@@ -10,6 +10,7 @@ from config import load_config, require_slskd
 from csv_import import import_exportify_csv
 from db import Database
 from library import backfill_artwork, fix_artist_artwork, tidy_library
+from lyrics import backfill_lyrics
 from slsk_fetch import run_fetch
 from slskd_client import SlskdClient
 
@@ -63,6 +64,7 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="actually move files (default: report only)",
     )
+    sub.add_parser("fetch-lyrics", help="fetch missing .lrc lyrics for the existing library")
     return parser
 
 
@@ -106,6 +108,11 @@ def main(argv: list[str] | None = None) -> int:
             groups, quarantined = tidy_library(config, db, args.apply)
             if args.apply:
                 print(f"merged {groups} duplicate album group(s), quarantined {quarantined} file(s)")
+            return 0
+
+        if args.command == "fetch-lyrics":
+            written, missing = backfill_lyrics(config, db)
+            print(f"lyrics written for {written} track(s), not found for {missing}")
             return 0
 
         slskd = SlskdClient(config.slskd_url, require_slskd(config), 30)

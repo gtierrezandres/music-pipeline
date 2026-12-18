@@ -12,9 +12,9 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
+from artwork import ensure_artist_image, write_album_cover
 from config import Config
 from db import Database, utc_now
-from artwork import ensure_artist_image, write_album_cover
 from library import (
     backfill_library_paths,
     cleanup_empty_dirs,
@@ -24,6 +24,7 @@ from library import (
     refresh_jellyfin,
     write_playlist,
 )
+from lyrics import ensure_lyrics
 from matching import build_query, clean_title, collect_candidates
 from models import Candidate, FetchSummary, ReconcileResult, TrackRow
 from slskd_client import (
@@ -96,6 +97,7 @@ def _finish_track(config: Config, db: Database, track: TrackRow, path: Path) -> 
             if source == "none":
                 log.debug("no cover art found for %s", final_path.parent.name)
             ensure_artist_image(final_path.parent.parent, artist_name)
+            ensure_lyrics(track, final_path)
         db.update_status(track.spotify_id, "done", None)
         log.info("imported %s - %s (%s)", ", ".join(track.artists), track.title, detail)
         write_playlist(config, db)

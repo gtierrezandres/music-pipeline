@@ -9,7 +9,7 @@ import sys
 from config import load_config, require_slskd
 from csv_import import import_exportify_csv
 from db import Database
-from library import backfill_artwork, fix_artist_artwork, tidy_library
+from library import backfill_artwork, fix_artist_artwork, tidy_library, write_playlist
 from lyrics import backfill_lyrics
 from slsk_fetch import run_fetch
 from slskd_client import SlskdClient
@@ -84,9 +84,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "import-csv":
             summary = import_exportify_csv(config, db, args.source)
+            playlist = write_playlist(config, db)
             print(
                 f"CSV imported: {summary.seen} tracks read, "
-                f"{summary.inserted} new, {summary.skipped_local} skipped"
+                f"{summary.inserted} new, {summary.skipped_local} skipped; "
+                f"playlist rewritten at {playlist}"
             )
             return 0
 

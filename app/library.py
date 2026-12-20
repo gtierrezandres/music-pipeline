@@ -265,9 +265,11 @@ def backfill_artwork(config: Config, db: Database) -> tuple[int, int]:
 def write_playlist(config: Config, db: Database) -> Path:
     """Write the Jellyfin playlist in the original Spotify order."""
     lines = ["#EXTM3U"]
+    seen: set[str] = set()
     for track in db.done_tracks_in_order():
-        if not track.library_path:
+        if not track.library_path or track.library_path in seen:
             continue
+        seen.add(track.library_path)
         path = Path(track.library_path)
         try:
             relative = path.relative_to(config.music_dir)

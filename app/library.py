@@ -15,7 +15,12 @@ from mutagen import FileType, MutagenError
 from mutagen.easyid3 import EasyID3
 from mutagen.id3 import ID3, TALB, TDRC, TIT2, TPOS, TPE1, TPE2, TRCK
 
-from artwork import ensure_artist_image, musicbrainz_album_art, write_album_cover
+from artwork import (
+    ensure_artist_image,
+    itunes_album_art,
+    musicbrainz_album_art,
+    write_album_cover,
+)
 from config import Config
 from db import Database
 from matching import AUDIO_EXTENSIONS, normalize
@@ -199,12 +204,17 @@ def fix_artist_artwork(config: Config, db: Database, artist_name: str) -> tuple[
     covers = 0
     for album_dir, album in sorted(albums.items()):
         data = musicbrainz_album_art(artist_name, album)
+        source = "musicbrainz"
+        if not data:
+            data = itunes_album_art(artist_name, album)
+            source = "itunes"
         if data:
             album_dir.mkdir(parents=True, exist_ok=True)
             (album_dir / "cover.jpg").write_bytes(data)
             covers += 1
+            log.info("cover.jpg for %s (%s)", album, source)
         else:
-            log.info("no MusicBrainz artwork for %s - %s", artist_name, album)
+            log.info("no artwork found for %s - %s", artist_name, album)
 
     artists = 0
     for artist_dir in {album_dir.parent for album_dir in albums}:

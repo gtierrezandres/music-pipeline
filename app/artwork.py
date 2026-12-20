@@ -18,8 +18,11 @@ MUSICBRAINZ_RELEASE_GROUP_URL = "https://musicbrainz.org/ws/2/release-group"
 COVER_ART_ARCHIVE_URL = "https://coverartarchive.org/release-group/{mbid}/front-500"
 WIKIPEDIA_API_URL = "https://{host}/w/api.php"
 WIKIPEDIA_HOSTS = ("en.wikipedia.org", "es.wikipedia.org")
-# Wikimedia and some CDNs require a descriptive User-Agent.
-HEADERS = {"User-Agent": "music-pipeline/1.0 (personal music library tool)"}
+# Wikimedia and some CDNs require a descriptive User-Agent; MusicBrainz
+# asks for one with contact information.
+HEADERS = {
+    "User-Agent": "music-pipeline/1.0 (https://github.com/gtierrezandres/music-pipeline)"
+}
 # Be polite: at most one request per second.
 MIN_REQUEST_INTERVAL_S = 1.0
 
@@ -126,7 +129,7 @@ def musicbrainz_album_art(artist: str, album: str) -> bytes | None:
         "limit": 5,
     }
     response: requests.Response | None = None
-    for attempt in range(1, 4):
+    for attempt in range(1, 6):
         _throttle()
         try:
             response = requests.get(
@@ -140,9 +143,12 @@ def musicbrainz_album_art(artist: str, album: str) -> bytes | None:
             return None
         if response.status_code not in (429, 503):
             break
-        delay = 5 * attempt
+        # MusicBrainz's search service sheds load with 503 + Retry-After.
+        retry_after = response.headers.get("Retry-After", "")
+        delay = int(retry_after) if retry_after.isdigit() else attempt * 2
+        delay = min(max(delay, 2), 30)
         log.warning(
-            "MusicBrainz is rate limiting us (HTTP %d, attempt %d/3); retrying in %ds",
+            "MusicBrainz is busy (HTTP %d, attempt %d/5); retrying in %ds",
             response.status_code,
             attempt,
             delay,

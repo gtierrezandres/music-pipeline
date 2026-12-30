@@ -19,6 +19,7 @@ from artwork import (
     ensure_artist_image,
     itunes_album_art,
     musicbrainz_album_art,
+    save_album_cover,
     sync_album_artwork,
     write_album_cover,
 )
@@ -210,18 +211,9 @@ def fix_artist_artwork(config: Config, db: Database, artist_name: str) -> tuple[
             data = itunes_album_art(artist_name, album)
             source = "itunes"
         if data:
-            album_dir.mkdir(parents=True, exist_ok=True)
-            (album_dir / "cover.jpg").write_bytes(data)
+            save_album_cover(album_dir, data)
             covers += 1
-            embedded, already_ok, skipped = sync_album_artwork(album_dir)
-            log.info(
-                "cover.jpg for %s (%s); embedded into %d file(s), %d already ok, %d skipped",
-                album,
-                source,
-                embedded,
-                already_ok,
-                skipped,
-            )
+            log.info("cover.jpg for %s (%s); embedded into all songs", album, source)
         else:
             log.info("no artwork found for %s - %s", artist_name, album)
 
@@ -320,15 +312,7 @@ def backfill_artwork(config: Config, db: Database) -> tuple[int, int]:
             source = write_album_cover(album_dir, audio_files or [path], artist_name, track.album)
             if source != "none":
                 covers += 1
-                embedded, already_ok, skipped = sync_album_artwork(album_dir)
-                log.info(
-                    "cover.jpg for %s (%s); embedded into %d file(s), %d already ok, %d skipped",
-                    album_dir.name,
-                    source,
-                    embedded,
-                    already_ok,
-                    skipped,
-                )
+                log.info("cover.jpg for %s (%s); embedded into all songs", album_dir.name, source)
 
         artist_dir = album_dir.parent
         if artist_dir not in seen_artists:

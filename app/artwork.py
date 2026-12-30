@@ -303,29 +303,43 @@ def sync_album_artwork(album_dir: Path) -> tuple[int, int, int]:
     return embedded, already_ok, skipped
 
 
+def save_album_cover(album_dir: Path, data: bytes) -> None:
+    """Write cover.jpg for an album folder and embed it into all its songs."""
+    album_dir.mkdir(parents=True, exist_ok=True)
+    (album_dir / "cover.jpg").write_bytes(data)
+    sync_album_artwork(album_dir)
+
+
 def write_album_cover(
     album_dir: Path, track_files: list[Path], artist: str, album: str
 ) -> str:
-    """Write cover.jpg next to the album. Returns the art source used."""
+    """Write cover.jpg next to the album and embed it into every song.
+
+    Returns the art source used.
+    """
+    data: bytes | None = None
+    source = "none"
     for track_file in track_files:
         data = embedded_cover(track_file)
         if data:
-            album_dir.mkdir(parents=True, exist_ok=True)
-            (album_dir / "cover.jpg").write_bytes(data)
-            return "embedded"
+            source = "embedded"
+            break
 
-    data = musicbrainz_album_art(artist, album)
-    if data:
-        album_dir.mkdir(parents=True, exist_ok=True)
-        (album_dir / "cover.jpg").write_bytes(data)
-        return "musicbrainz"
+    if data is None:
+        data = musicbrainz_album_art(artist, album)
+        if data:
+            source = "musicbrainz"
 
-    data = itunes_album_art(artist, album)
-    if data:
-        album_dir.mkdir(parents=True, exist_ok=True)
-        (album_dir / "cover.jpg").write_bytes(data)
-        return "itunes"
-    return "none"
+    if data is None:
+        data = itunes_album_art(artist, album)
+        if data:
+            source = "itunes"
+
+    if data is None:
+        return "none"
+
+    save_album_cover(album_dir, data)
+    return source
 
 
 def _wikipedia_image_url(host: str, artist_name: str) -> str | None:

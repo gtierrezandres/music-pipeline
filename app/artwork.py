@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 import time
 from pathlib import Path
 
 import requests
 from mutagen import File as MutagenFile
+from mutagen.flac import FLAC, Picture
+from mutagen.id3 import APIC, ID3
+from mutagen.mp4 import MP4, MP4Cover
+from mutagen.oggopus import OggOpus
+from mutagen.oggvorbis import OggVorbis
 
-from matching import normalize
+from matching import AUDIO_EXTENSIONS, normalize
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +73,12 @@ def embedded_cover(track_path: Path) -> bytes | None:
             return tags[key].data
         if name == "covr":
             return bytes(tags[key][0])
+        if name == "metadata_block_picture":
+            try:
+                raw = base64.b64decode(tags[key][0])
+                return Picture(raw).data
+            except (ValueError, IndexError):
+                continue
     return None
 
 
@@ -187,6 +199,108 @@ def musicbrainz_album_art(artist: str, album: str) -> bytes | None:
         )
     log.info("no MusicBrainz release-group match for %s - %s", artist, album)
     return None
+
+
+def image_mime(data: bytes) -> str:
+    if data.startswith(b"\x89PNG"):
+        return "image/png"
+    if data.startswith(b"GIF8"):
+        return "image/gif"
+    if data.startswith(b"RIFF") and b"WEBP" in data[:16]:
+        return "image/webp"
+    return "image/jpeg"
+
+
+def _embed_id3(tags: ID3, data: bytes) -> None:
+    for key in list(tags.keys()):
+        if str(key).startswith("APIC"):
+            del tags[key]
+    tags.add(
+        APIC(
+            encoding=3,
+            mime=image_mime(data),
+            type=3,
+            desc="Cover",
+            data=data,
+        )
+    )
+
+
+def embed_cover(track_path: Path, data: bytes) -> bool:
+    """Replace the embedded artwork of an audio file with ``data``."""
+    audio = MutagenFile(track_path)
+    if audio is None:
+        return False
+
+    if isinstance(audio, FLAC):
+        audio.clear_pictures()
+        picture = Picture()
+        picture.data = data
+        picture.type = 3
+        picture.mime = image_mime(data)
+        picture.desc = "Cover"
+        audio.add_picture(picture)
+    elif isinstance(audio, MP4):
+        image_format = (
+            MP4Cover.FORMAT_PNG if image_mime(data) == "image/png" else MP4Cover.FORMAT_JPEG
+        )
+        audio["covr"] = [MP4Cover(data, imageformat=image_format)]
+    elif isinstance(audio, (OggVorbis, OggOpus)):
+        picture = Picture()
+        picture.data = data
+        picture.type = 3
+        picture.mime = image_mime(data)
+        picture.desc = "Cover"
+        audio["metadata_block_picture"] = [
+            base64.b64encode(picture.write()).decode("ascii")
+        ]
+    else:
+        # MP3, WAV and AIFF store their tags as ID3.
+        if audio.tags is None:
+            try:
+                audio.add_tags()
+            except Exception as error:  # noqa: BLE001 - unsupported container
+                log.debug("could not add tags to %s: %s", track_path.name, error)
+                return False
+        if not isinstance(audio.tags, ID3):
+            log.debug(
+                "unsupported tag type %s for %s", type(audio.tags).__name__, track_path.name
+            )
+            return False
+        _embed_id3(audio.tags, data)
+
+    audio.save()
+    return True
+
+
+def sync_album_artwork(album_dir: Path) -> tuple[int, int, int]:
+    """Make every song in an album folder carry the folder's cover.jpg.
+
+    Returns (embedded, already_ok, skipped).
+    """
+    cover = album_dir / "cover.jpg"
+    if not cover.is_file():
+        return 0, 0, 0
+    data = cover.read_bytes()
+    embedded = 0
+    already_ok = 0
+    skipped = 0
+    for entry in sorted(album_dir.iterdir()):
+        if not (entry.is_file() and entry.suffix.lower() in AUDIO_EXTENSIONS):
+            continue
+        current = embedded_cover(entry)
+        if current == data:
+            already_ok += 1
+            continue
+        try:
+            if embed_cover(entry, data):
+                embedded += 1
+            else:
+                skipped += 1
+        except Exception as error:  # noqa: BLE001 - one bad file must not stop the batch
+            log.warning("could not embed cover into %s: %s", entry, error)
+            skipped += 1
+    return embedded, already_ok, skipped
 
 
 def write_album_cover(

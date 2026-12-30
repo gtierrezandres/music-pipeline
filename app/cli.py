@@ -9,7 +9,13 @@ import sys
 from config import load_config, require_slskd
 from csv_import import import_exportify_csv
 from db import Database
-from library import backfill_artwork, fix_artist_artwork, tidy_library, write_playlist
+from library import (
+    backfill_artwork,
+    fix_artist_artwork,
+    sync_library_artwork,
+    tidy_library,
+    write_playlist,
+)
 from lyrics import backfill_lyrics
 from slsk_fetch import run_fetch
 from slskd_client import SlskdClient
@@ -69,6 +75,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="actually move files (default: report only)",
     )
     sub.add_parser("fetch-lyrics", help="fetch missing .lrc lyrics for the existing library")
+    sub.add_parser(
+        "sync-artwork",
+        help="embed each album's cover.jpg into every song of that album",
+    )
     return parser
 
 
@@ -123,6 +133,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "fetch-lyrics":
             written, missing = backfill_lyrics(config, db)
             print(f"lyrics written for {written} track(s), not found for {missing}")
+            return 0
+
+        if args.command == "sync-artwork":
+            embedded, already_ok, skipped = sync_library_artwork(config, db)
+            playlist = write_playlist(config, db)
+            print(
+                f"embedded cover art into {embedded} file(s), {already_ok} already up to date, "
+                f"{skipped} skipped; playlist rewritten at {playlist}"
+            )
             return 0
 
         slskd = SlskdClient(config.slskd_url, require_slskd(config), 30)

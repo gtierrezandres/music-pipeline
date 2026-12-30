@@ -19,6 +19,7 @@ from artwork import (
     ensure_artist_image,
     itunes_album_art,
     musicbrainz_album_art,
+    sync_album_artwork,
     write_album_cover,
 )
 from config import Config
@@ -212,7 +213,15 @@ def fix_artist_artwork(config: Config, db: Database, artist_name: str) -> tuple[
             album_dir.mkdir(parents=True, exist_ok=True)
             (album_dir / "cover.jpg").write_bytes(data)
             covers += 1
-            log.info("cover.jpg for %s (%s)", album, source)
+            embedded, already_ok, skipped = sync_album_artwork(album_dir)
+            log.info(
+                "cover.jpg for %s (%s); embedded into %d file(s), %d already ok, %d skipped",
+                album,
+                source,
+                embedded,
+                already_ok,
+                skipped,
+            )
         else:
             log.info("no artwork found for %s - %s", artist_name, album)
 
@@ -222,6 +231,66 @@ def fix_artist_artwork(config: Config, db: Database, artist_name: str) -> tuple[
         if ensure_artist_image(artist_dir, artist_name) and not existed:
             artists += 1
     return covers, artists
+
+
+def sync_library_artwork(config: Config, db: Database) -> tuple[int, int, int]:
+    """Make every song carry its album folder's cover.jpg.
+
+    Album folders without a cover.jpg get one from their embedded art (or a
+    verified web lookup) first. Returns (embedded, already_ok, skipped).
+    """
+    tracks_by_dir: dict[Path, TrackRow] = {}
+    for track in db.done_tracks_in_order():
+        if track.library_path:
+            tracks_by_dir.setdefault(Path(track.library_path).parent, track)
+
+    album_dirs: set[Path] = set(tracks_by_dir)
+    if config.music_dir.exists():
+        for directory in config.music_dir.rglob("*"):
+            if directory.is_dir() and any(
+                entry.is_file() and entry.suffix.lower() in AUDIO_EXTENSIONS
+                for entry in directory.iterdir()
+            ):
+                album_dirs.add(directory)
+
+    embedded = 0
+    already_ok = 0
+    skipped = 0
+    for album_dir in sorted(album_dirs):
+        if not album_dir.is_dir():
+            continue
+        if not (album_dir / "cover.jpg").is_file():
+            audio_files = [
+                entry
+                for entry in sorted(album_dir.iterdir())
+                if entry.is_file() and entry.suffix.lower() in AUDIO_EXTENSIONS
+            ]
+            if not audio_files:
+                continue
+            track = tracks_by_dir.get(album_dir)
+            artist = (
+                (track.album_artist or (track.artists[0] if track.artists else ""))
+                if track
+                else album_dir.parent.name
+            )
+            album = track.album if track else album_dir.name
+            source = write_album_cover(album_dir, audio_files, artist, album)
+            if source == "none":
+                skipped += len(audio_files)
+                continue
+            log.info("created missing cover.jpg for %s (%s)", album_dir.name, source)
+        e, a, s = sync_album_artwork(album_dir)
+        embedded += e
+        already_ok += a
+        skipped += s
+        if e or s:
+            log.info(
+                "embedded cover into %d file(s) in %s (%d skipped)",
+                e,
+                album_dir.name,
+                s,
+            )
+    return embedded, already_ok, skipped
 
 
 def backfill_artwork(config: Config, db: Database) -> tuple[int, int]:
@@ -251,7 +320,15 @@ def backfill_artwork(config: Config, db: Database) -> tuple[int, int]:
             source = write_album_cover(album_dir, audio_files or [path], artist_name, track.album)
             if source != "none":
                 covers += 1
-                log.info("cover.jpg for %s (%s)", album_dir.name, source)
+                embedded, already_ok, skipped = sync_album_artwork(album_dir)
+                log.info(
+                    "cover.jpg for %s (%s); embedded into %d file(s), %d already ok, %d skipped",
+                    album_dir.name,
+                    source,
+                    embedded,
+                    already_ok,
+                    skipped,
+                )
 
         artist_dir = album_dir.parent
         if artist_dir not in seen_artists:
@@ -269,8 +346,10 @@ def write_playlist(config: Config, db: Database) -> Path:
     for track in db.done_tracks_in_order():
         if not track.library_path or track.library_path in seen:
             continue
-        seen.add(track.library_path)
         path = Path(track.library_path)
+        if config.music_dir.exists() and not path.is_file():
+            continue  # removed from the library by hand
+        seen.add(track.library_path)
         try:
             relative = path.relative_to(config.music_dir)
         except ValueError:

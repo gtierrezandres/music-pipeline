@@ -115,6 +115,8 @@ Copy `.env.example` to `.env`. Only the first group is required.
 | `app backfill-artwork` | Fill in missing/wrong cover.jpg and artist.jpg for the library |
 | `app fix-artwork ARTIST` | Rewrite one artist's covers from MusicBrainz/CAA |
 | `app tidy-library [--apply]` | Merge split album folders, quarantine conflicts (report-only without `--apply`) |
+| `app fetch-lyrics` | Fetch missing .lrc lyrics for the existing library |
+| `app sync-artwork` | Embed each album's cover.jpg into every song of that album |
 | `app fetch --dry-run --limit 5` | Search and rank without downloading |
 
 `--dry-run` and `--limit N` also work on `pipeline` and `retry`. `-v` before the
@@ -169,6 +171,14 @@ Each import also writes artwork next to the music:
 normally right, but if an artist's covers are wrong (e.g. a file tagged with a
 different single's art), `app fix-artwork "Artist Name"` rewrites them from
 MusicBrainz, which is matched by exact release-group title.
+
+New imports also embed the album cover into every song of the album, so all
+tracks in a folder carry the same artwork. To apply that to an existing
+library (and to create a missing `cover.jpg` from embedded art):
+
+```bash
+docker compose run --rm app sync-artwork
+```
 
 ## Daily retry cron
 

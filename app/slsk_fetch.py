@@ -12,7 +12,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-from artwork import ensure_artist_image, write_album_cover
+from artwork import ensure_artist_image, sync_album_artwork, write_album_cover
 from config import Config
 from db import Database, utc_now
 from internet_archive import download as archive_download
@@ -94,9 +94,18 @@ def _finish_track(config: Config, db: Database, track: TrackRow, path: Path) -> 
         if final_path is not None:
             db.set_library_path(track.spotify_id, str(final_path))
             artist_name = track.album_artist or (track.artists[0] if track.artists else "")
-            source = write_album_cover(final_path.parent, [final_path], artist_name, track.album)
-            if source == "none":
-                log.debug("no cover art found for %s", final_path.parent.name)
+            if (final_path.parent / "cover.jpg").is_file():
+                # The album already has a cover: make this new song match it.
+                sync_album_artwork(final_path.parent)
+            else:
+                source = write_album_cover(
+                    final_path.parent, [final_path], artist_name, track.album
+                )
+                if source == "none":
+                    log.debug("no cover art found for %s", final_path.parent.name)
+                else:
+                    # Every song in the album shares the album's cover art.
+                    sync_album_artwork(final_path.parent)
             ensure_artist_image(final_path.parent.parent, artist_name)
             ensure_lyrics(track, final_path)
         db.update_status(track.spotify_id, "done", None)
